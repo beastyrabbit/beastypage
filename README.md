@@ -33,6 +33,10 @@ A pixel-cat gacha site with generators, animated wheels, adoption tools, and a s
 
 ### Full development environment
 
+On ByteFleet, settling the last T3 thread can **delete the worktree's newly created
+PostgreSQL database**. This includes automatic settlement. Earlier unmarked volumes
+and databases in the main checkout are retained. Keep durable data outside test worktrees.
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm --dir frontend install --frozen-lockfile --ignore-scripts

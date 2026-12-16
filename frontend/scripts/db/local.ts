@@ -9,7 +9,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, resolve } from "node:path";
 import { LOCAL_ENV_FILE } from "./env";
 
 const IMAGE = "postgres:18.6-alpine";
@@ -116,6 +117,28 @@ async function waitReady(): Promise<void> {
   throw new Error(`${container} did not become ready within 60 s`);
 }
 
+// Label only a new T3 database. Never relabel an existing development volume.
+function worktreeLabels(): string[] {
+  if (dirname(repoRoot) !== resolve(homedir(), ".t3/worktrees/beastypage"))
+    return [];
+  const labels = [
+    "--label",
+    `io.bytefleet.worktree=${repoRoot}`,
+    "--label",
+    "io.bytefleet.lifecycle=disposable",
+  ];
+  const names = docker(["volume", "ls", "-q", "--filter", `name=^${volume}$`]);
+  if (!names) docker(["volume", "create", ...labels, volume]);
+  const owner = docker([
+    "volume",
+    "inspect",
+    "--format",
+    '{{ index .Labels "io.bytefleet.worktree" }}:{{ index .Labels "io.bytefleet.lifecycle" }}',
+    volume,
+  ]);
+  return owner === `${repoRoot}:disposable` ? labels : [];
+}
+
 async function up(): Promise<void> {
   let settings = readSettings();
   const state = containerState();
@@ -131,6 +154,7 @@ async function up(): Promise<void> {
       container,
       "--label",
       `beastypage.worktree=${repoRoot}`,
+      ...worktreeLabels(),
       "-e",
       `POSTGRES_DB=${DATABASE}`,
       "-e",
