@@ -46,10 +46,16 @@ const TITLE_MAX = 30;
 const TRACK_TEXT_MAX = 30;
 
 const KEYFRAMES = `
-@media (prefers-reduced-motion: reduce) {
-  [data-obs-scene="mixtape"] * { animation: none !important; }
-}
 
+@keyframes obs-mixtape-level {
+  0%, 100% { clip-path: inset(0 42% 0 0); }
+  18% { clip-path: inset(0 8% 0 0); }
+  34% { clip-path: inset(0 36% 0 0); }
+  52% { clip-path: inset(0 22% 0 0); }
+  69% { clip-path: inset(0 58% 0 0); }
+  86% { clip-path: inset(0 12% 0 0); }
+}
+@keyframes obs-mixtape-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes obs-mixtape-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes obs-mixtape-spin { to { transform: rotate(360deg); } }
 @keyframes obs-mixtape-fade-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -98,10 +104,10 @@ export function MixtapeSpinScene(props: Readonly<SpinSceneProps>) {
     wheelRef,
     wheelReward,
   } = props;
-  const slots = useBoardRows(paramRows);
+  const slots = useBoardRows(paramRows, activeParamId);
   const layers = useLayerSummary(layerRows);
-  const rolling = activeParamId !== null;
-  const elapsed = useElapsed(rolling ? activeParamStartedAt : null);
+  const rolling = activeParamId !== null && !slots.some((s) => s.landing);
+  const elapsed = useElapsed(activeParamStartedAt);
   const activeLayerKey =
     LAYER_GROUPS.find((def) => def.id === activeParamId)?.layerKey ?? null;
   const runningTime = formatTrackTime(totalDurationMs);
@@ -228,7 +234,10 @@ export function MixtapeSpinScene(props: Readonly<SpinSceneProps>) {
             key={slot.def.id}
             index={index}
             slot={slot}
-            durationMs={paramDurations[slot.def.timingKey]}
+            durationMs={
+              paramDurations[slot.def.timingKey] ??
+              (slot.landing ? elapsed : null)
+            }
             elapsedMs={slot.status === "active" ? elapsed : null}
           />
         ))}
@@ -369,7 +378,7 @@ function Track({
   title: string;
   detail: string | null;
   time: ReactNode;
-  state: "on" | "dim" | "plain";
+  state: "on" | "dim" | "plain" | "recorded";
 }>) {
   const on = state === "on";
   const accent: CSSProperties = on ? { color: REC, fontWeight: 700 } : {};
@@ -390,23 +399,48 @@ function Track({
         opacity: state === "dim" ? 0.4 : 1,
       }}
     >
-      <span style={{ width: 27, flexShrink: 0, color: PENCIL, ...accent }}>
+      <span
+        style={{
+          width: 27,
+          flexShrink: 0,
+          textAlign: "center",
+          color: on ? CARD : PENCIL,
+          background: on ? REC : "transparent",
+          transition: "background 160ms, color 160ms",
+          fontWeight: 700,
+          lineHeight: "24px",
+          marginTop: -3,
+        }}
+      >
         {number}
       </span>
       <span
         style={{
+          display: "flex",
           whiteSpace: "nowrap",
           overflow: "hidden",
-          textOverflow: "ellipsis",
           minWidth: 0,
           ...accent,
         }}
       >
         {head}
         {rest.length > 0 && (
-          <em style={{ fontStyle: "normal", color: PENCIL }}>
-            {" "}
-            — {rest.join(" — ")}
+          <em
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              fontStyle: "normal",
+              color: state === "recorded" ? PEN : PENCIL,
+              transition: "color 300ms",
+              whiteSpace: "pre",
+              animation:
+                state === "recorded"
+                  ? `obs-mixtape-type 330ms steps(${rest.join(" — ").length + 3}) both`
+                  : undefined,
+            }}
+          >
+            {" — "}
+            {rest.join(" — ")}
           </em>
         )}
       </span>
@@ -414,7 +448,12 @@ function Track({
         style={{
           flex: 1,
           minWidth: 14,
-          borderBottom: "2px dotted rgba(31,28,24,0.5)",
+          borderBottom: on ? undefined : "2px dotted rgba(31,28,24,0.5)",
+          ...(on && {
+            height: 12,
+            background: `repeating-linear-gradient(90deg, ${REC} 0 5px, transparent 5px 8px)`,
+            animation: "obs-mixtape-level 1.15s steps(6) infinite",
+          }),
           transform: "translateY(-5px)",
         }}
       />
@@ -422,6 +461,7 @@ function Track({
         style={{
           flexShrink: 0,
           color: PENCIL,
+          transition: "color 200ms",
           fontVariantNumeric: "tabular-nums",
           ...accent,
         }}
@@ -447,7 +487,7 @@ function BoardTrack({
 }: Readonly<{
   index: number;
   slot: BoardSlot;
-  durationMs: number | undefined;
+  durationMs: number | null | undefined;
   elapsedMs: number | null;
 }>) {
   const { def, row, status } = slot;
@@ -479,7 +519,7 @@ function BoardTrack({
       title={def.label}
       detail={row?.value ?? "None"}
       time={formatTrackTime(durationMs)}
-      state="plain"
+      state={slot.landing ? "recorded" : "plain"}
     />
   );
 }
@@ -549,7 +589,7 @@ function Cassette({
     height: 46,
     boxSizing: "border-box",
     borderRadius: "50%",
-    background: "#d9d4c6",
+    background: `radial-gradient(circle, ${SHELL} 0 5px, transparent 6px), repeating-conic-gradient(${SHELL} 0deg 12deg, #d9d4c6 12deg 60deg)`,
     border: `7px dotted ${SHELL}`,
     animation: `obs-mixtape-spin ${seconds}s linear infinite`,
     animationPlayState: rolling ? "running" : "paused",

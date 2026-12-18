@@ -141,6 +141,25 @@ describe("computeAnchorsFromMasks", () => {
     }
   });
 
+  it.each([false, true])(
+    "keeps eye colours on the corresponding iris (reverse %s)",
+    (reverse) => {
+      const { silhouette, eyes } = catMasks();
+      const secondaryEyeMask = blank();
+      set(secondaryEyeMask, 15, 19);
+      const anchors = computeAnchorsFromMasks(silhouette, eyes, {
+        pose: "tilted",
+        reverse,
+        secondaryEyeMask,
+      });
+      expect(anchors?.irises).toEqual({
+        eyeColour: { x: reverse ? W - 1 - 11 : 11, y: 19 },
+        eyeColour2: { x: reverse ? W - 1 - 15 : 15, y: 19 },
+      });
+      expect(anchors?.points.eyes.x).toBe(reverse ? W - 1 - 13 : 13);
+    },
+  );
+
   it("falls back to an estimated eye point without an eyes mask", () => {
     const anchors = catAnchors(false, false);
     expect(anchors.points.eyes.y).toBeLessThan(anchors.points.pelt.y);

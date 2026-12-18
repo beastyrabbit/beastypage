@@ -1,10 +1,8 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { type RefObject, useMemo } from "react";
-import { FlapDisplay, Presets } from "react-split-flap-effect";
+import type { RefObject } from "react";
 import { cn } from "@/lib/utils";
-import "react-split-flap-effect/extras/themes.css";
 import {
   OBSClassicWheel,
   type OBSClassicWheelHandle,
@@ -12,10 +10,8 @@ import {
 import { QrBadge } from "../QrBadge";
 import {
   LAYER_GROUPS,
-  LAYER_PARAM_IDS,
   type LayerGroup,
   type LayerRowState,
-  PARAM_SEQUENCE,
   type ParamId,
   type ParamRow,
   type WheelRewardState,
@@ -23,6 +19,7 @@ import {
 import { SPREAD_CANVAS, SPREAD_REGIONS } from "../spreadLayout";
 import { CatCanvas } from "../themes/CatCanvas";
 import { OBS_PANEL_STYLE, obsAccentAlpha } from "../themes/panelStyle";
+import { type BoardSlot, SceneFade, useBoardRows } from "../themes/sceneShared";
 
 interface SpinBoardProps {
   spinVisible: boolean;
@@ -32,6 +29,7 @@ interface SpinBoardProps {
   wheelReward: WheelRewardState;
   wheelBannerVisible: boolean;
   paramRows: ParamRow[];
+  activeParamId: ParamId | null;
   layerRows: Record<LayerGroup, LayerRowState[]>;
   flashParamId: ParamId | null;
   flashLayerKey: string | null;
@@ -47,11 +45,39 @@ interface SpinBoardProps {
   spread?: boolean;
 }
 
-const flapChars = `${Presets.ALPHANUM} .-()_/•–:`;
+/** One flip per character, independent of its position in the alphabet. */
+function FlapValue({ slot }: Readonly<{ slot: BoardSlot }>) {
+  const value =
+    slot.status === "revealed" ? (slot.row?.value.toUpperCase() ?? "") : "???";
+  // A prefix gives repeated letters (and the three question marks) unique keys.
+  const tiles = [];
+  let prefix = "";
+  for (const letter of value) {
+    prefix += letter;
+    const delay = Math.min(tiles.length, 12) * 24;
+    tiles.push(
+      <span key={prefix} style={{ animationDelay: `${delay}ms` }}>
+        {letter}
+      </span>,
+    );
+  }
+  // Fit long trait names in the same 325px board column without moving other rows.
+  const fontSize = Math.max(
+    12,
+    Math.min(30, Math.floor(320 / tiles.length) - 2),
+  );
 
-// The fixed board slots — exclude all layer params (accessory, scar, tortie
-// sub-params). Those have their own bottom panel.
-const boardSlots = PARAM_SEQUENCE.filter((def) => !LAYER_PARAM_IDS.has(def.id));
+  return (
+    <div
+      className="obs-flap"
+      data-state={slot.status}
+      data-landing={slot.landing}
+      style={{ fontSize }}
+    >
+      {tiles}
+    </div>
+  );
+}
 
 const LAYER_ROW_BORDER_COLOR: Record<LayerRowState["status"], string> = {
   active: "var(--obs-accent)",
@@ -137,7 +163,7 @@ function RollerStatus({
           style={{
             color: "var(--obs-accent)",
             textShadow: `0 0 12px ${obsAccentAlpha(0.5)}, 0 0 24px ${obsAccentAlpha(0.25)}`,
-            animation: "obs-done-pulse 2s ease-in-out infinite",
+            animation: "obs-done-pulse 1.2s ease-in-out 2",
           }}
         >
           Done
@@ -165,6 +191,7 @@ export function SpinBoard({
   wheelReward,
   wheelBannerVisible,
   paramRows,
+  activeParamId,
   layerRows,
   flashParamId,
   flashLayerKey,
@@ -174,14 +201,7 @@ export function SpinBoard({
   viewUrl,
   spread = false,
 }: Readonly<SpinBoardProps>) {
-  // Build a map of revealed params for the fixed board
-  const revealedMap = useMemo(() => {
-    const map = new Map<string, ParamRow>();
-    for (const row of paramRows) {
-      map.set(row.id, row);
-    }
-    return map;
-  }, [paramRows]);
+  const slots = useBoardRows(paramRows, activeParamId);
 
   const {
     showWheelOverlay,
@@ -234,14 +254,11 @@ export function SpinBoard({
     : { left: "20px", top: "620px" };
 
   return (
-    <div
-      className="relative"
-      style={{
-        width: spread ? `${SPREAD_CANVAS.width}px` : "1280px",
-        height: spread ? `${SPREAD_CANVAS.height}px` : "1080px",
-        opacity: spinVisible ? 1 : 0,
-        transition: "opacity 1.5s ease-in-out",
-      }}
+    <SceneFade
+      theme="classic"
+      spinVisible={spinVisible}
+      width={spread ? SPREAD_CANVAS.width : 1280}
+      height={spread ? SPREAD_CANVAS.height : 1080}
     >
       {/* Keyframe colours stay literal amber: SpinBoard only renders under
           the classic theme, and var() inside keyframe text-shadows is not
@@ -255,38 +272,44 @@ export function SpinBoard({
           0%, 100% { opacity: 0.8; text-shadow: 0 0 12px rgba(245,158,11,0.5), 0 0 24px rgba(245,158,11,0.25); }
           50% { opacity: 1; text-shadow: 0 0 20px rgba(245,158,11,0.7), 0 0 40px rgba(245,158,11,0.4); }
         }
-        /* Split-flap overrides — clean dark tiles, single line */
-        .obs-flap { white-space: nowrap !important; flex-wrap: nowrap !important; }
-        .obs-flap [data-kind="digit"] {
-          color: #e4e4e7 !important;
-          background: #18181b !important;
-          border: 1px solid #27272a !important;
-          border-radius: 4px !important;
-          margin-right: 2px !important;
-          font-family: var(--obs-font-mono) !important;
-          font-weight: 700 !important;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.4) !important;
-          text-shadow: 0 1px 2px rgba(0,0,0,0.8), 0 0 4px rgba(0,0,0,0.5) !important;
+        .obs-flap {
+          display: flex; align-items: center; gap: 2px; height: 36px;
+          font-family: var(--obs-font-mono); font-weight: 700;
+          white-space: pre; color: #d4d4d8;
         }
-        .obs-flap-active [data-kind="digit"] {
-          color: #fbbf24 !important;
-          background: #1c1a0a !important;
-          border-color: #44400a !important;
-          text-shadow: 0 1px 3px rgba(0,0,0,0.9), 0 0 8px rgba(251,191,36,0.3) !important;
+        .obs-flap span {
+          width: 0.94em; line-height: 1.12; text-align: center;
+          background: linear-gradient(#222225 49%, #09090b 49% 53%, #161619 53%);
+          border: 1px solid #2b2b30; border-radius: 4px;
+          box-shadow: 0 2px 3px #0006;
         }
-        .obs-flap-done [data-kind="digit"] {
-          color: #a1a1aa !important;
-          background: #111113 !important;
-          border-color: #1e1e22 !important;
+        .obs-flap[data-state="pending"] { opacity: 0.32; color: #71717a; }
+        .obs-flap[data-state="active"] span {
+          color: #fbbf24; border-color: #785716;
+          animation: obs-flap-turn 640ms ease-in-out infinite;
         }
-        .obs-flap-pending [data-kind="digit"] {
-          color: #3f3f46 !important;
-          background: #0f0f10 !important;
-          border-color: #1a1a1e !important;
+        .obs-flap[data-landing="true"] span {
+          animation: obs-flap-stop 300ms cubic-bezier(.2,.72,.26,1) both;
         }
+        @keyframes obs-flap-turn {
+          0%, 62%, 100% { transform: perspective(90px) rotateX(0); }
+          30% { transform: perspective(90px) rotateX(-90deg); }
+          31% { transform: perspective(90px) rotateX(90deg); }
+        }
+        @keyframes obs-flap-stop {
+          from { transform: perspective(90px) rotateX(90deg); color: #fbbf24; }
+          64% { transform: perspective(90px) rotateX(-12deg); color: #fbbf24; }
+          to { transform: perspective(90px) rotateX(0); }
+        }
+        @keyframes obs-row-close {
+          from { height: 52px; opacity: 1; }
+          40% { opacity: 0; }
+          to { height: 0; opacity: 0; }
+        }
+        .obs-row-close { overflow: hidden; height: 0; animation: obs-row-close 280ms ease-in-out both; }
         @keyframes obs-row-flash {
           0% { background: transparent; }
-          40% { background: rgba(245, 158, 11, 0.15); box-shadow: inset 0 0 20px rgba(245, 158, 11, 0.08); }
+          25% { background: rgba(245, 158, 11, 0.15); box-shadow: inset 0 0 20px rgba(245, 158, 11, 0.08); }
           100% { background: transparent; }
         }
         .obs-row-flash { animation: obs-row-flash 350ms ease-out; }
@@ -459,50 +482,24 @@ export function SpinBoard({
 
         {/* Param board — all slots, always visible */}
         <div className="flex-1 overflow-hidden" style={{ padding: "12px 0" }}>
-          {boardSlots.map((def) => {
-            const row = revealedMap.get(def.id);
-            const isActive = row?.status === "active";
-            const isRevealed = row?.status === "revealed";
-            const isPending = row?.status === "pending";
-            const isNone = isRevealed && row?.value?.toLowerCase() === "none";
+          {slots.map((slot) => {
+            const { def, row, status, isNone, landing } = slot;
+            if (!row || (isNone && !landing)) return null;
+            const isActive = status === "active";
+            const isPending = status === "pending";
             const isFlashing = flashParamId === def.id;
-            const valueLen = row?.value?.length ?? 0;
-            // Use S size for long values (>12 chars), M for normal
-            const sizeClass = valueLen > 12 ? "S" : "M";
-
-            // Hide "None" rows after reveal (fade out)
-            if (isNone) return null;
-
-            // Safety: skip if row is somehow missing (shouldn't happen with prefill)
-            if (!row) return null;
-
-            let flapClass: string;
-            if (isPending) {
-              flapClass = "obs-flap-pending";
-            } else if (isActive) {
-              flapClass = "obs-flap-active";
-            } else {
-              flapClass = "obs-flap-done";
-            }
-
-            let flapValue: string;
-            if (isPending) {
-              flapValue = "???";
-            } else if (isActive) {
-              flapValue = "?".repeat(row.value.length);
-            } else {
-              flapValue = row.value.toUpperCase();
-            }
 
             return (
               <div
                 key={def.id}
                 className={cn(
-                  "flex items-center transition-all duration-200",
+                  "flex items-center transition-colors duration-150",
+                  isNone && "obs-row-close",
                   isFlashing && "obs-row-flash",
                 )}
                 style={{
-                  padding: "8px 24px",
+                  height: isNone ? undefined : 52,
+                  paddingInline: 24,
                   borderLeft: boardRowBorderLeft(isActive, isPending),
                   background: isActive ? obsAccentAlpha(0.05) : "transparent",
                 }}
@@ -517,14 +514,7 @@ export function SpinBoard({
                 </span>
 
                 <div className="flex-1 overflow-hidden">
-                  <FlapDisplay
-                    className={cn("obs-flap", sizeClass, flapClass)}
-                    chars={flapChars}
-                    length={isPending ? 3 : row.value.length}
-                    value={flapValue}
-                    timing={80}
-                    padMode="end"
-                  />
+                  <FlapValue slot={slot} />
                 </div>
               </div>
             );
@@ -577,6 +567,6 @@ export function SpinBoard({
           </div>
         </div>
       )}
-    </div>
+    </SceneFade>
   );
 }

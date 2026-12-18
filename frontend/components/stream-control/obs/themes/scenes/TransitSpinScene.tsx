@@ -23,7 +23,6 @@ import {
   TRANSIT_LIVE,
   type TransitBranchInput,
   type TransitSlotInput,
-  type TransitSlotStatus,
 } from "./transitLayout";
 
 const CAT = { left: 38, top: 77, size: 720 };
@@ -38,20 +37,20 @@ const TONE_FILL: Record<LabelTone, string> = {
 };
 
 const STYLES = `
-@media (prefers-reduced-motion: reduce) {
-  [data-obs-scene="transit"] * { animation: none !important; }
-}
 
 @keyframes obs-transit-dash { to { stroke-dashoffset: -32; } }
-@keyframes obs-transit-pulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.35); opacity: 0.55; }
+@keyframes obs-transit-approach {
+  from { transform: scale(1.65); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
 }
+@keyframes obs-transit-pulse { 50% { opacity: 0.3; } }
+@keyframes obs-transit-arrive { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes obs-transit-land {
-  0% { transform: scale(1.7); }
-  60% { transform: scale(0.9); }
-  100% { transform: scale(1); }
+  0%, 100% { transform: scale(1); }
+  36% { transform: scale(1.55); }
+  72% { transform: scale(0.9); }
 }
+@keyframes obs-transit-ticket { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
 .obs-transit-svg text {
   font-family: var(--obs-font-sans);
   font-weight: 700;
@@ -74,11 +73,11 @@ const STYLES = `
 .obs-transit-ring {
   fill: none; stroke: ${TRANSIT_LIVE}; stroke-width: 3;
   transform-box: fill-box; transform-origin: center;
-  animation: obs-transit-pulse 1.4s ease-in-out infinite;
+  animation: obs-transit-approach 340ms ease-out, obs-transit-pulse 1.2s ease-in-out 340ms infinite;
 }
 .obs-transit-land {
   transform-box: fill-box; transform-origin: center;
-  animation: obs-transit-land 520ms ease-out;
+  animation: obs-transit-land 340ms ease-out 200ms;
 }
 `;
 
@@ -87,15 +86,14 @@ function Station({
   y,
   r,
   kind,
-  flash,
+  landing,
 }: Readonly<{
   x: number;
   y: number;
   r: number;
   kind: "served" | "closed" | "live" | "next";
-  flash: boolean;
+  landing: boolean;
 }>) {
-  const cls = flash ? "obs-transit-land" : undefined;
   if (kind === "live") {
     return (
       <g>
@@ -114,7 +112,7 @@ function Station({
   if (kind === "closed") {
     const k = r * 0.5;
     return (
-      <g className={cls}>
+      <g>
         <circle
           cx={x}
           cy={y}
@@ -146,7 +144,7 @@ function Station({
   }
   return (
     <circle
-      className={cls}
+      className={landing ? "obs-transit-land" : undefined}
       cx={x}
       cy={y}
       r={r}
@@ -159,29 +157,20 @@ function Station({
 
 /** Transit line: the reveal order drawn as a metro route straight on the feed. */
 export function TransitSpinScene(props: Readonly<SpinSceneProps>) {
-  const {
-    paramRows,
-    layerRows,
-    activeParamId,
-    spinDone,
-    flashParamId,
-    viewUrl,
-    spinSeq,
-  } = props;
-  const slots = useBoardRows(paramRows);
+  const { paramRows, layerRows, activeParamId, spinDone, viewUrl, spinSeq } =
+    props;
+  const slots = useBoardRows(paramRows, activeParamId);
   const groups = useLayerSummary(layerRows);
+  const arrival = slots.find((slot) => slot.landing);
+  const arrivalId = arrival?.def.id;
 
   const layout = useMemo(() => {
     const slotInputs: TransitSlotInput[] = slots.map((slot) => {
-      const status: TransitSlotStatus =
-        slot.status !== "revealed" && activeParamId === slot.def.id
-          ? "active"
-          : slot.status;
       return {
         id: slot.def.id,
         name: slot.row?.label ?? slot.def.label,
         family: transitFamily(slot.def.id),
-        status,
+        status: slot.status,
         value: slot.row?.value ?? null,
         isNone: slot.isNone,
       };
@@ -278,9 +267,17 @@ export function TransitSpinScene(props: Readonly<SpinSceneProps>) {
               />
             );
           }
+          const arriving = arrivalId !== undefined && seg.slotId === arrivalId;
           return (
             <path
               key={seg.key}
+              pathLength={arriving ? 1 : undefined}
+              strokeDasharray={arriving ? "1" : undefined}
+              style={
+                arriving
+                  ? { animation: "obs-transit-arrive 240ms ease-out both" }
+                  : undefined
+              }
               className={
                 seg.state === "live"
                   ? "obs-transit-seg obs-transit-seg-live"
@@ -300,7 +297,7 @@ export function TransitSpinScene(props: Readonly<SpinSceneProps>) {
             y={st.y}
             r={st.r}
             kind={st.kind}
-            flash={st.slotId !== undefined && st.slotId === flashParamId}
+            landing={arrivalId !== undefined && st.slotId === arrivalId}
           />
         ))}
 
@@ -316,6 +313,7 @@ export function TransitSpinScene(props: Readonly<SpinSceneProps>) {
         <circle
           cx={layout.terminus.x}
           cy={layout.terminus.y}
+          className={spinDone ? "obs-transit-land" : undefined}
           r={30}
           fill="none"
           stroke={layout.terminus.reached ? "#ffffff" : "#8a8f99"}
@@ -333,6 +331,13 @@ export function TransitSpinScene(props: Readonly<SpinSceneProps>) {
           return (
             <text
               key={label.key}
+              style={
+                arrivalId !== undefined && label.slotId === arrivalId
+                  ? {
+                      animation: "obs-transit-ticket 220ms ease-out 200ms both",
+                    }
+                  : undefined
+              }
               className={classes || undefined}
               x={label.x}
               y={label.y}

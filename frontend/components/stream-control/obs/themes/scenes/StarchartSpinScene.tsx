@@ -6,7 +6,6 @@ import {
   type ReactNode,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { LAYER_GROUPS } from "../../spinSupport";
@@ -165,8 +164,8 @@ function rollingLabelFor(
 }
 
 /**
- * The anchors to draw stars on: the current pose's once they match it and the
- * sprite isn't mid-flip, otherwise the last settled ones.
+ * Keep the sky steady during a flip. After landing, never fire the meteor
+ * at the previous pose while the new anchors are being decoded.
  */
 function useShownAnchors(
   anchors: SpriteAnchors | null,
@@ -180,12 +179,11 @@ function useShownAnchors(
   useEffect(() => {
     if (fresh && !spriteRolling) setSettled(fresh);
   }, [fresh, spriteRolling]);
-  return !spriteRolling && fresh ? fresh : settled;
+  return spriteRolling ? settled : fresh;
 }
 
-function starState(slot: BoardSlot, activeParamId: string | null): StarState {
-  if (slot.status === "active" || slot.def.id === activeParamId)
-    return "rising";
+function starState(slot: BoardSlot): StarState {
+  if (slot.status === "active") return "rising";
   if (slot.status === "revealed") return "risen";
   return "below";
 }
@@ -193,7 +191,6 @@ function starState(slot: BoardSlot, activeParamId: string | null): StarState {
 function buildStars(
   shown: SpriteAnchors | null,
   slots: readonly BoardSlot[],
-  activeParamId: string | null,
 ): Star[] | null {
   if (!shown) return null;
   const pts = scaleAnchors(shown, PX_PER_UNIT, { x: CAT.left, y: CAT.top });
@@ -216,7 +213,7 @@ function buildStars(
     const dy = pos.y - centre.y;
     const len = Math.hypot(dx, dy);
     const out = len > 4 ? { x: dx / len, y: dy / len } : { x: 0.6, y: -0.8 };
-    return { slot, index, pos, out, state: starState(slot, activeParamId) };
+    return { slot, index, pos, out, state: starState(slot) };
   });
 }
 
@@ -232,40 +229,8 @@ function chartRoute(stars: readonly Star[] | null) {
   return { risenStars, risingStar, lastRisen, nextChain };
 }
 
-/**
- * Landings: a meteor streaks in and bursts when a trait rises. Stars that
- * were already risen when the scene mounted (overlay reload) don't replay.
- * Returns the landing timestamp per newly risen param id (cleared after 1.8s).
- */
-function useLandings(risenKey: string): Record<string, number> {
-  const seenRef = useRef<Set<string> | null>(null);
-  const [landings, setLandings] = useState<Record<string, number>>({});
-  useEffect(() => {
-    const ids = risenKey ? risenKey.split(",") : [];
-    if (seenRef.current === null) {
-      seenRef.current = new Set(ids);
-      return;
-    }
-    const seen = seenRef.current;
-    const fresh = ids.filter((id) => !seen.has(id));
-    for (const id of ids) seen.add(id);
-    if (fresh.length === 0) return;
-    const at = Date.now();
-    setLandings((prev) => {
-      const next = { ...prev };
-      for (const id of fresh) next[id] = at;
-      return next;
-    });
-    setTimeout(() => {
-      setLandings((prev) => {
-        const next = { ...prev };
-        for (const id of fresh) if (next[id] === at) delete next[id];
-        return next;
-      });
-    }, 1800);
-  }, [risenKey]);
-  return landings;
-}
+// The meteor reaches the star at the same instant the connecting line finishes.
+const IMPACT_MS = 400;
 
 /** Finale: plays once each time the chart completes. */
 function useFinale(spinDone: boolean): number | null {
@@ -330,35 +295,34 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
 
   const sky = skyFor(afterlife);
 
-  const slots = useBoardRows(paramRows);
+  const slots = useBoardRows(paramRows, activeParamId);
   const layers = useLayerSummary(layerRows);
   const risen = revealedCount(slots);
 
-  const activeSlot = slots.find((s) => s.def.id === activeParamId) ?? null;
+  const activeSlot = slots.find((s) => s.status === "active") ?? null;
+  const landed = slots.find((s) => s.landing);
   const activeLayer = findActiveLayer(layers, activeParamId);
-  const rollingLabel = rollingLabelFor(activeSlot, activeLayer, rollerLabel);
+  const rollingLabel = landed
+    ? null
+    : rollingLabelFor(activeSlot, activeLayer, rollerLabel);
 
-  // Stars sit on the cat's features. While the pose is flipping (sprite step)
-  // or the new pose's anchors are still loading, keep the last settled sky.
   const shown = useShownAnchors(
     anchors,
     poseName,
     reverse,
-    activeParamId === "sprite",
+    activeSlot?.def.id === "sprite",
   );
   const poseKey = shown ? `${shown.pose}-${shown.reverse}` : "none";
 
-  const stars = useMemo(
-    () => buildStars(shown, slots, activeParamId),
-    [shown, slots, activeParamId],
-  );
+  const stars = useMemo(() => buildStars(shown, slots), [shown, slots]);
   const { risenStars, risingStar, lastRisen, nextChain } = chartRoute(stars);
 
-  const landings = useLandings(risenStars.map((s) => s.slot.def.id).join(","));
   const finaleAt = useFinale(spinDone);
 
   const header = chartHeader(slots, spinSeq);
-  const status = describeStatus(spinDone, rollingLabel, risen);
+  const status = landed
+    ? `Risen · ${sentenceCase(landed.def.label)}`
+    : describeStatus(spinDone, rollingLabel, risen);
 
   const mono: CSSProperties = {
     fontFamily: "var(--obs-font-mono)",
@@ -367,11 +331,10 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
   const { lineWidth, lineOpacity } = spinDone ? DONE_LINE : LIVE_LINE;
 
   return (
-    <SceneFade spinVisible={spinVisible}>
+    <SceneFade spinVisible={spinVisible} theme="starchart">
       <style>{`
-        @keyframes obs-starchart-dash { to { stroke-dashoffset: -40; } }
-        @keyframes obs-starchart-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: 0.55; } }
-        @keyframes obs-starchart-flare { 0% { transform: scale(2.6); opacity: 0; } 40% { opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+        @keyframes obs-starchart-dash { to { stroke-dashoffset: -32; } }
+        @keyframes obs-starchart-flare { 0% { transform: scale(1); } 22% { transform: scale(2.6); filter: brightness(1.8); } 100% { transform: scale(1); } }
         @keyframes obs-starchart-twinkle { 0%, 100% { transform: scale(1); } 45% { transform: scale(2.3); filter: brightness(1.8); } }
         @keyframes obs-starchart-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
         @keyframes obs-starchart-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -384,11 +347,8 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
         @keyframes obs-starchart-drift { from { transform: translate(0, 0); } to { transform: translate(18px, -11px); } }
         @keyframes obs-starchart-moonrise { from { transform: translateY(260px) scale(0.75); opacity: 0; } 60% { opacity: 1; } to { transform: translateY(0) scale(1); opacity: 0.85; } }
         @keyframes obs-starchart-glowline { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; } }
-        @keyframes obs-starchart-reveal { 0% { filter: brightness(2.6) saturate(1.4) drop-shadow(0 0 48px rgba(242, 210, 122, 0.95)); } 100% { filter: brightness(1) saturate(1) drop-shadow(0 0 0 rgba(242, 210, 122, 0)); } }
+        @keyframes obs-starchart-reveal { 0% { filter: brightness(1.36) saturate(1.12) drop-shadow(0 0 32px rgba(242, 210, 122, 0.66)); } 100% { filter: brightness(1) saturate(1) drop-shadow(0 0 0 rgba(242, 210, 122, 0)); } }
         @keyframes obs-starchart-ambient { 0%, 100% { transform: translate(0, 0); opacity: 0; } 2% { opacity: 0.6; } 9% { transform: translate(var(--mdx), var(--mdy)); opacity: 0; } 9.1% { transform: translate(0, 0); } }
-        @media (prefers-reduced-motion: reduce) {
-          [data-obs-starchart] * { animation: none !important; }
-        }
       `}</style>
       <div data-obs-starchart className="absolute inset-0">
         {/* Sky panel + header */}
@@ -511,11 +471,13 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
               <stop offset="1" stopColor="currentColor" stopOpacity="0.9" />
             </linearGradient>
           </defs>
-          {/* The sky turns, very slowly. */}
+          {/* Keep the whole grid still during rolls. Moving this large SVG
+              group repaints the chart behind every meteor. */}
           <g
             style={{
-              animation:
-                "obs-starchart-drift 90s ease-in-out infinite alternate",
+              animation: spinDone
+                ? "obs-starchart-drift 90s ease-in-out infinite alternate"
+                : undefined,
             }}
           >
             <g stroke={sky.grid} strokeWidth={1} fill="none">
@@ -606,6 +568,7 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
           {/* Faint meteors drift through now and then. */}
           {STARCHART_AMBIENT_METEORS.map(([x, y, dx, dy, period, delay]) => (
             <g
+              data-obs-effect=""
               key={`${x}-${y}-${dx}`}
               style={{ transform: `translate(${x}px, ${y}px)` }}
             >
@@ -614,7 +577,7 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
                   {
                     "--mdx": `${dx}px`,
                     "--mdy": `${dy}px`,
-                    animation: `obs-starchart-ambient ${period}s linear ${delay}s infinite`,
+                    animation: `obs-starchart-ambient ${period}s linear ${delay}s infinite both`,
                   } as CSSProperties
                 }
               >
@@ -670,7 +633,9 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
                     strokeWidth={lineWidth}
                     strokeOpacity={lineOpacity}
                     style={{
-                      animation: "obs-starchart-draw 700ms ease-out both",
+                      animation: s.slot.landing
+                        ? `obs-starchart-draw ${IMPACT_MS}ms ease-out both`
+                        : undefined,
                       transition:
                         "stroke-opacity 1.2s ease, stroke-width 1.2s ease",
                     }}
@@ -695,6 +660,7 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
               {/* Finale: the whole constellation flares gold, then settles. */}
               {finaleAt !== null && risenStars.length > 1 && (
                 <polyline
+                  data-obs-effect=""
                   key={`glow-${finaleAt}`}
                   points={risenStars
                     .map((s) => `${s.pos.x},${s.pos.y}`)
@@ -719,10 +685,11 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
               ))}
               {/* A meteor streaks in and bursts where each new star rises. */}
               {stars
-                .filter((s) => landings[s.slot.def.id] !== undefined)
+                .filter((s) => s.slot.landing && !s.slot.isNone)
                 .map((s) => (
                   <Meteor
-                    key={`land-${s.slot.def.id}-${landings[s.slot.def.id]}`}
+                    key={s.slot.def.id}
+                    duration={IMPACT_MS}
                     from={{
                       x: Math.min(s.pos.x + 380, 1210),
                       y: Math.max(s.pos.y - 300, 70),
@@ -760,7 +727,7 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
               key={slot.def.id}
               index={i}
               slot={slot}
-              rising={slot.status === "active" || slot.def.id === activeParamId}
+              rising={slot.status === "active"}
               sky={sky}
             />
           ))}
@@ -919,16 +886,15 @@ function starFill(state: StarState, sky: SkyPalette): string {
 }
 
 function starAnimation(
-  state: StarState,
+  { state, slot, index }: Star,
   done: boolean,
-  index: number,
 ): string | undefined {
-  if (state === "rising")
-    return "obs-starchart-pulse 1.4s ease-in-out infinite";
   if (state !== "risen") return undefined;
   if (done)
-    return `obs-starchart-twinkle 1.3s ease-in-out ${400 + index * 130}ms 1 both`;
-  return "obs-starchart-flare 700ms ease-out both";
+    return `obs-starchart-twinkle 1.3s ease-in-out ${800 + index * 110}ms 1 both`;
+  return slot.landing && !slot.isNone
+    ? `obs-starchart-flare 440ms ease-out ${IMPACT_MS}ms both`
+    : undefined;
 }
 
 function StarMark({
@@ -939,7 +905,7 @@ function StarMark({
   const { pos, out, state, slot, index } = star;
   const r = starRadius(slot.def.id) * (slot.isNone ? 0.7 : 1);
   const letterColor = stateColor(state, sky);
-  const animation = starAnimation(state, done, index);
+  const animation = starAnimation(star, done);
   return (
     <g
       style={{
@@ -947,23 +913,21 @@ function StarMark({
         transition: "transform 700ms ease",
       }}
     >
-      {state === "rising" &&
-        [0, 900].map((delay) => (
-          <circle
-            key={delay}
-            r={9}
-            fill="none"
-            stroke={CYAN}
-            strokeWidth={1.5}
-            style={{
-              transformBox: "fill-box",
-              transformOrigin: "center",
-              animation: `obs-starchart-ripple 1.8s ease-out ${delay}ms infinite`,
-            }}
-          />
-        ))}
+      {state === "rising" && (
+        <circle
+          data-obs-effect=""
+          r={9}
+          fill="none"
+          stroke={CYAN}
+          strokeWidth={1.5}
+          style={{
+            transformBox: "fill-box",
+            transformOrigin: "center",
+            animation: "obs-starchart-ripple 1.2s ease-out infinite",
+          }}
+        />
+      )}
       <circle
-        key={`${state}-${done}`}
         r={state === "rising" ? 9 : r}
         fill={starFill(state, sky)}
         fillOpacity={state === "risen" && slot.isNone ? 0.55 : 1}
@@ -1024,13 +988,16 @@ function Meteor({
   const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
   const arrive = delay + duration;
   return (
-    <g style={{ transform: `translate(${from.x}px, ${from.y}px)` }}>
+    <g
+      data-obs-effect=""
+      style={{ transform: `translate(${from.x}px, ${from.y}px)` }}
+    >
       <g
         style={
           {
             "--mdx": `${dx}px`,
             "--mdy": `${dy}px`,
-            animation: `obs-starchart-meteor ${duration}ms cubic-bezier(0.2, 0.7, 0.3, 1) ${delay}ms both`,
+            animation: `obs-starchart-meteor ${duration}ms cubic-bezier(0.32, 0, 0.74, 0.7) ${delay}ms both`,
           } as CSSProperties
         }
       >
@@ -1057,7 +1024,7 @@ function Meteor({
             style={{
               transformBox: "fill-box",
               transformOrigin: "center",
-              animation: `obs-starchart-ring 800ms ease-out ${arrive}ms both`,
+              animation: `obs-starchart-ring 560ms ease-out ${arrive}ms both`,
             }}
           />
           <path
@@ -1069,7 +1036,7 @@ function Meteor({
             style={{
               transformBox: "fill-box",
               transformOrigin: "center",
-              animation: `obs-starchart-spark 650ms ease-out ${arrive}ms both`,
+              animation: `obs-starchart-spark 500ms ease-out ${arrive}ms both`,
             }}
           />
         </g>
@@ -1140,17 +1107,15 @@ function CatalogueRow({
         {sentenceCase(slot.def.label)}
       </span>
       <b
-        key={`${slot.status}-${rising}`}
         style={{
           fontWeight: soft ? 400 : 600,
           fontFamily: below ? "var(--obs-font-serif)" : undefined,
           fontStyle: below ? "italic" : undefined,
           color: valueColor,
           whiteSpace: "nowrap",
-          animation:
-            slot.status === "revealed"
-              ? "obs-starchart-in 360ms ease-out both"
-              : undefined,
+          animation: slot.landing
+            ? "obs-starchart-in 260ms ease-out both"
+            : undefined,
         }}
       >
         {value}

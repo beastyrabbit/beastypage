@@ -36,26 +36,39 @@ export interface BoardSlot {
   /** null only if the engine never prefilled the row (shouldn't happen). */
   row: ParamRow | null;
   status: ParamRow["status"];
+  /** True only during the engine's result hold, never for a restored board. */
+  landing: boolean;
   /** Revealed and the value means "nothing" — most themes hide or dim these. */
   isNone: boolean;
 }
 
-/** Join the engine's rows to the fixed slot list. */
-export function useBoardRows(paramRows: ParamRow[]): BoardSlot[] {
+/**
+ * The engine selects a param before activating the row and holds that id
+ * through the reveal pause. The final frame wins over the selection.
+ */
+export function useBoardRows(
+  paramRows: ParamRow[],
+  activeParamId: ParamRow["id"] | null,
+): BoardSlot[] {
   return useMemo(() => {
     const map = new Map<string, ParamRow>();
     for (const row of paramRows) map.set(row.id, row);
     return BOARD_SLOTS.map((def) => {
       const row = map.get(def.id) ?? null;
-      const status = row?.status ?? "pending";
+      const selected = def.id === activeParamId;
+      const status =
+        selected && row?.status !== "revealed"
+          ? "active"
+          : (row?.status ?? "pending");
       return {
         def,
         row,
         status,
+        landing: selected && status === "revealed",
         isNone: status === "revealed" && isNoneValue(row?.value),
       };
     });
-  }, [paramRows]);
+  }, [paramRows, activeParamId]);
 }
 
 export function revealedCount(slots: BoardSlot[]): number {
@@ -107,8 +120,7 @@ export function SceneFade({
   width?: number;
   height?: number;
   style?: CSSProperties;
-  /** Lets a scene scope its `prefers-reduced-motion` rule to `[data-obs-scene="<theme>"]`. */
-  theme?: string;
+  theme: OverlayThemeId;
   children: ReactNode;
 }>) {
   return (
@@ -125,6 +137,15 @@ export function SceneFade({
         ...style,
       }}
     >
+      <style>{`
+        @media (prefers-reduced-motion: reduce) {
+          [data-obs-scene], [data-obs-scene] * {
+            animation: none !important;
+            transition: none !important;
+          }
+          [data-obs-scene] [data-obs-effect] { display: none; }
+        }
+      `}</style>
       {children}
     </div>
   );
