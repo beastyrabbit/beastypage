@@ -416,9 +416,9 @@ function Track({
       </span>
       <span
         style={{
+          display: "flex",
           whiteSpace: "nowrap",
           overflow: "hidden",
-          textOverflow: "ellipsis",
           minWidth: 0,
           ...accent,
         }}
@@ -427,7 +427,8 @@ function Track({
         {rest.length > 0 && (
           <em
             style={{
-              display: "inline-block",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
               fontStyle: "normal",
               color: state === "recorded" ? PEN : PENCIL,
               transition: "color 300ms",

@@ -275,23 +275,6 @@ function revealParamRow(
   );
 }
 
-/** A param row during a flip: active, then revealed on the final frame. */
-function showParamStep(
-  prev: ParamRow[],
-  id: ParamId,
-  step: FlipStep,
-): ParamRow[] {
-  return prev.map((row) => {
-    if (row.id !== id) return row;
-    return {
-      ...row,
-      value: step.isFinal ? step.frame.option.display : row.value,
-      raw: step.isFinal ? step.frame.option.raw : row.raw,
-      status: flipStepStatus(step),
-    };
-  });
-}
-
 /** Moves the rolled count's frame last; buildFlipSequence lands on it. */
 function moveRolledCountLast(frames: VariationFrame[], count: number): void {
   const targetIdx = frames.findIndex((f) => f.option.raw === count);
@@ -2455,29 +2438,37 @@ export function ObsOverlayClient({ apiKey }: Readonly<{ apiKey: string }>) {
         paramPhase.before,
         paramPhase.descriptors,
       );
+      const finalFrame = frames.at(-1);
+      let revealed = false;
+      const revealFinal = () => {
+        revealed = true;
+        syncDrawnPose(paramPhase.after);
+        setParamRows((prev) =>
+          revealParamRow(
+            prev,
+            definition.id,
+            finalFrame?.option.display ?? paramPhase.targetDisplay,
+            finalFrame ? finalFrame.option.raw : paramPhase.targetRaw,
+          ),
+        );
+      };
       const played = await playRollerSequence(
         buildFlipSequence(frames),
         () => (paramKey ? getDelayWithMultiplier(paramKey) : MIN_SAFE_STEP_MS),
-        (step) =>
-          setParamRows((prev) => showParamStep(prev, definition.id, step)),
+        (step) => {
+          // The last frame stays on screen for its full flip duration.
+          // Its anchors and result must change together at the start.
+          if (step.isFinal) revealFinal();
+        },
         context.token,
       );
-      if (!played) return false;
+      if (!played || generationIdRef.current !== context.token) return false;
 
-      const finalFrame = frames.at(-1);
-      if (finalFrame) {
-        drawCanvas(finalFrame.canvas);
+      // No frames or a switch to calm mode can skip the last flip.
+      if (!revealed) {
+        if (finalFrame) drawCanvas(finalFrame.canvas);
+        revealFinal();
       }
-      syncDrawnPose(paramPhase.after);
-      const finalDisplay =
-        finalFrame?.option.display ?? paramPhase.targetDisplay;
-      const finalRaw = finalFrame
-        ? finalFrame.option.raw
-        : paramPhase.targetRaw;
-      setParamRows((prev) =>
-        revealParamRow(prev, definition.id, finalDisplay, finalRaw),
-      );
-      if (generationIdRef.current !== context.token) return false;
       await settleRoller(context.token);
       setRollerLabel(null);
       setRollerActiveValue(null);

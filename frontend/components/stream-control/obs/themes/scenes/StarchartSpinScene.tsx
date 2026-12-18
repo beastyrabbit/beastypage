@@ -164,8 +164,8 @@ function rollingLabelFor(
 }
 
 /**
- * The anchors to draw stars on: the current pose's once they match it and the
- * sprite isn't mid-flip, otherwise the last settled ones.
+ * Keep the sky steady during a flip. After landing, never fire the meteor
+ * at the previous pose while the new anchors are being decoded.
  */
 function useShownAnchors(
   anchors: SpriteAnchors | null,
@@ -179,7 +179,7 @@ function useShownAnchors(
   useEffect(() => {
     if (fresh && !spriteRolling) setSettled(fresh);
   }, [fresh, spriteRolling]);
-  return !spriteRolling && fresh ? fresh : settled;
+  return spriteRolling ? settled : fresh;
 }
 
 function starState(slot: BoardSlot): StarState {
@@ -306,8 +306,6 @@ export function StarchartSpinScene(props: Readonly<SpinSceneProps>) {
     ? null
     : rollingLabelFor(activeSlot, activeLayer, rollerLabel);
 
-  // Stars sit on the cat's features. While the pose is flipping (sprite step)
-  // or the new pose's anchors are still loading, keep the last settled sky.
   const shown = useShownAnchors(
     anchors,
     poseName,

@@ -109,6 +109,45 @@ const landingSelector: Record<OverlayThemeId, string> = {
   classic: '[data-landing="true"]',
 };
 
+it("waits for the new pose before launching the sprite meteor", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const Scene = OVERLAY_THEMES.starchart.SpinScene;
+  const props = fixture("starchart");
+  const show = async (poseName: string, anchors: SpinSceneProps["anchors"]) => {
+    await act(async () =>
+      root.render(
+        <Scene
+          {...props}
+          activeParamId="sprite"
+          poseName={poseName}
+          anchors={anchors}
+          paramRows={props.paramRows.map((row) =>
+            row.id === "sprite" && poseName !== props.poseName
+              ? { ...row, status: "revealed", value: poseName }
+              : row,
+          )}
+        />,
+      ),
+    );
+  };
+  try {
+    await show(props.poseName, props.anchors);
+    await show("kitten1", props.anchors);
+    expect(container.querySelector(landingSelector.starchart)).toBeNull();
+    await show(
+      "kitten1",
+      props.anchors && { ...props.anchors, pose: "kitten1" },
+    );
+    expect(container.querySelectorAll(landingSelector.starchart)).toHaveLength(
+      1,
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("the sampler sews a selected colour once, skipping absent traits and restored results", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", { escape: String });
