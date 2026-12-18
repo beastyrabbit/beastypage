@@ -49,11 +49,22 @@ interface SpinBoardProps {
 function FlapValue({ slot }: Readonly<{ slot: BoardSlot }>) {
   const value =
     slot.status === "revealed" ? (slot.row?.value.toUpperCase() ?? "") : "???";
-  const letters = Array.from(value);
+  // A prefix gives repeated letters (and the three question marks) unique keys.
+  const tiles = [];
+  let prefix = "";
+  for (const letter of value) {
+    prefix += letter;
+    const delay = Math.min(tiles.length, 12) * 24;
+    tiles.push(
+      <span key={prefix} style={{ animationDelay: `${delay}ms` }}>
+        {letter}
+      </span>,
+    );
+  }
   // Fit long trait names in the same 325px board column without moving other rows.
   const fontSize = Math.max(
     12,
-    Math.min(30, Math.floor(320 / letters.length) - 2),
+    Math.min(30, Math.floor(320 / tiles.length) - 2),
   );
 
   return (
@@ -63,15 +74,7 @@ function FlapValue({ slot }: Readonly<{ slot: BoardSlot }>) {
       data-landing={slot.landing}
       style={{ fontSize }}
     >
-      {letters.map((letter, index) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: each physical tile stays in its column
-          key={index}
-          style={{ animationDelay: `${Math.min(index, 12) * 24}ms` }}
-        >
-          {letter}
-        </span>
-      ))}
+      {tiles}
     </div>
   );
 }

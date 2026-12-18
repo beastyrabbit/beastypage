@@ -23,7 +23,11 @@ import {
   useLayerSummary,
   WheelLayer,
 } from "../sceneShared";
-import { SPRITE_SIZE, type SpritePoint } from "../spriteAnchors";
+import {
+  SPRITE_SIZE,
+  type SpriteBounds,
+  type SpritePoint,
+} from "../spriteAnchors";
 import { dmcCode, swatchForParam } from "../swatches";
 import { anchorForParam } from "../traitAnchorMap";
 import { samplerGlyphInk } from "./samplerInk";
@@ -163,6 +167,34 @@ function progressTickStyle(status: BoardSlot["status"]): CSSProperties {
   };
 }
 
+/** Centre the silhouette and leave room for the stitched border on long poses. */
+function fitInHoop(bounds?: SpriteBounds) {
+  if (!bounds) return { catX: CAT_INSET, catY: CAT_INSET, stitch: STITCH };
+  const innerCentre = (HOOP_D - 2 * RIM) / 2;
+  const diagonal = Math.hypot(
+    bounds.maxX - bounds.minX + 1,
+    bounds.maxY - bounds.minY + 1,
+  );
+  const stitch = Math.min(STITCH, ((innerCentre - 20) * 2) / diagonal);
+  return {
+    catX: innerCentre - ((bounds.minX + bounds.maxX + 1) / 2) * stitch,
+    catY: innerCentre - ((bounds.minY + bounds.maxY + 1) / 2) * stitch,
+    stitch,
+  };
+}
+
+function needlePoint(
+  id: SpinSceneProps["activeParamId"],
+  anchors: SpinSceneProps["anchors"],
+) {
+  if (!id || id === "sprite" || !anchors) return null;
+  const feature = anchors.points[anchorForParam(id)];
+  if (id === "eyeColour" || id === "eyeColour2") {
+    return anchors.irises?.[id] ?? feature;
+  }
+  return feature;
+}
+
 export function SamplerSpinScene(props: Readonly<SpinSceneProps>) {
   const {
     activeParamId,
@@ -190,27 +222,12 @@ export function SamplerSpinScene(props: Readonly<SpinSceneProps>) {
       ? (swatchForParam(landed.def.id, landed.row?.raw, mapper) ?? RED)
       : null;
 
-  // Centre the sprite's actual silhouette in the hoop (sprites sit off-centre
-  // in their 50px cell). Falls back to the geometric centre while the pose is
-  // flipping or the anchors are still loading.
+  // Use the geometric centre while poses flip or anchors load.
   const currentAnchors =
     anchors?.pose === poseName && anchors.reverse === reverse ? anchors : null;
   const bounds =
     activeParamId !== "sprite" || landed ? currentAnchors?.bounds : undefined;
-  const innerCentre = (HOOP_D - 2 * RIM) / 2;
-  // Fit long poses inside the ring, leaving space for the stitched border.
-  const diagonal =
-    bounds &&
-    Math.hypot(bounds.maxX - bounds.minX + 1, bounds.maxY - bounds.minY + 1);
-  const stitch = diagonal
-    ? Math.min(STITCH, ((innerCentre - 20) * 2) / diagonal)
-    : STITCH;
-  const catX = bounds
-    ? innerCentre - ((bounds.minX + bounds.maxX + 1) / 2) * stitch
-    : CAT_INSET;
-  const catY = bounds
-    ? innerCentre - ((bounds.minY + bounds.maxY + 1) / 2) * stitch
-    : CAT_INSET;
+  const { catX, catY, stitch } = fitInHoop(bounds);
   const layers = useLayerSummary(layerRows);
   const revealed = revealedCount(slots);
   const activeLayerKey =
@@ -231,14 +248,8 @@ export function SamplerSpinScene(props: Readonly<SpinSceneProps>) {
       y: SHEET_TOP + row.offsetTop + row.offsetHeight / 2,
     });
   }, [targetKey]);
-  // Aim for a cloth hole. Avoid chasing the silhouette as poses flip.
-  let point =
-    activeParamId && activeParamId !== "sprite" && currentAnchors
-      ? currentAnchors.points[anchorForParam(activeParamId)]
-      : null;
-  if (activeParamId === "eyeColour" || activeParamId === "eyeColour2") {
-    point = currentAnchors?.irises?.[activeParamId] ?? point;
-  }
+  // Aim for a cloth hole.
+  const point = needlePoint(activeParamId, currentAnchors);
   const target = point && {
     x: HOOP_LEFT + RIM + catX + Math.round(point.x + 0.5) * stitch,
     y: HOOP_TOP + RIM + catY + Math.round(point.y + 0.5) * stitch,
