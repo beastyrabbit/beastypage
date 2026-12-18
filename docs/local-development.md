@@ -17,14 +17,21 @@ URL. The `/kubernetes/webpage/beastypage-postgres` and
 runtime paths. Run the frontend's Drizzle migrations before starting
 application routes that read the database.
 
-`scripts/t3code-worktree-setup.sh <worktree-path>` prepares a new worktree:
-it copies the main checkout's `.env.local` files without `DATABASE_URL`,
-installs every package from its lockfile, starts and migrates the worktree's own
-PostgreSQL, and writes that database's `DATABASE_URL` into
-`frontend/.env.local`. If Docker is not running it warns and skips the
-database; start Docker and run the script again. The T3 Code "Initialize
-worktree" action in `t3.json` runs it once the actions are imported into T3's
-project settings; T3 does not read `t3.json` actions on its own.
+Run `scripts/t3code-worktree-setup.sh <worktree-path>` from the main checkout.
+The script copies both `.env.local` files without `DATABASE_URL` or
+`DATABASE_MIGRATION_URL`. It replaces links at the destination with private
+copies. It then installs dependencies, starts the worktree's PostgreSQL
+container and checks its loopback port. The migration and `frontend/.env.local`
+use the same verified connection, even if saved URLs point elsewhere.
+
+If Docker is unavailable, start it and rerun setup. If setup reports a port
+mismatch, compare `DATABASE_LOCAL_PORT` in `frontend/.env.database.local` with
+`docker port <container> 5432/tcp`. Use `pnpm --dir frontend run db:local status`
+to find the container name. Keep the settings file local to this worktree.
+Setup stops before migration if the file is a symlink or the ports differ.
+
+To run setup automatically, import the "Initialize worktree" action from
+`t3.json` into the T3 Code project settings.
 
 The renderer's virtual environment is ignored at `backend/renderer_service/.venv/`;
 `pnpm dev:renderer` expects its Uvicorn executable there and starts the app on
