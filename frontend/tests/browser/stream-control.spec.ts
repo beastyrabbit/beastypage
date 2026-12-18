@@ -153,9 +153,11 @@ test("the next Sampler spin targets its own pose and waits for the calm frame", 
   const scene = page.locator('[data-obs-scene="sampler"]');
   const colour = scene.locator('[data-sampler-row="colour"]');
   const placement = () =>
-    scene
-      .locator("canvas")
-      .evaluate((canvas) => canvas.parentElement?.style.top);
+    scene.locator("canvas").evaluate((canvas) => {
+      const wrapper = canvas.parentElement;
+      if (!wrapper) throw new Error("Missing Sampler canvas wrapper");
+      return { left: wrapper.style.left, top: wrapper.style.top };
+    });
   await expect(scene).toContainText("finished");
   await expect(colour).toContainText(/black/i);
   const previous = await placement();
