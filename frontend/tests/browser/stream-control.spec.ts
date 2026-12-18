@@ -123,3 +123,66 @@ for (const viewport of [
     expect(errors).toEqual([]);
   });
 }
+
+test("the next Sampler spin targets its own pose and waits for the calm frame", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "stream-control-fixture-session",
+      JSON.stringify({
+        id: "fixture-session",
+        revision: 1,
+        settings: {
+          overlayTheme: "sampler",
+          resultAutoClearEnabled: false,
+          mode: "calm",
+          exactLayerCounts: false,
+        },
+        currentCommand: {
+          type: "spin",
+          seq: 1,
+          timestamp: Date.now(),
+          params: { poseName: "kitten1", reverse: true, colour: "BLACK" },
+        },
+      }),
+    );
+  });
+  await page.goto(fixtureUrl("?obs=1"));
+  const scene = page.locator('[data-obs-scene="sampler"]');
+  const colour = scene.locator('[data-sampler-row="colour"]');
+  const placement = () =>
+    scene
+      .locator("canvas")
+      .evaluate((canvas) => canvas.parentElement?.style.top);
+  await expect(scene).toContainText("finished");
+  await expect(colour).toContainText(/black/i);
+  const previous = await placement();
+  await page.evaluate(async () => {
+    const fetchNow = window.fetch;
+    const pending = new Promise<void>((resolve) =>
+      window.addEventListener("release-frame", () => resolve(), { once: true }),
+    );
+    window.fetch = async (input, init) => {
+      if (input === "/api/renderer") await pending;
+      return fetchNow(input, init);
+    };
+    await fetch("/api/cat-stream", {
+      method: "POST",
+      body: JSON.stringify({
+        operation: "triggerSpin",
+        params: { colour: "SILVER", poseName: "adult_short2", reverse: false },
+      }),
+    });
+  });
+  await expect(colour).toContainText("on the needle");
+  // Advance past the 350ms cue while the renderer is still blocked.
+  await page.clock.runFor(600);
+  await expect(colour).toContainText("on the needle");
+  const rolling = await placement();
+  expect(rolling).not.toEqual(previous);
+  await page.evaluate(() => window.dispatchEvent(new Event("release-frame")));
+  await expect(colour).toContainText(/silver/i);
+  expect(await placement()).toEqual(rolling);
+});
