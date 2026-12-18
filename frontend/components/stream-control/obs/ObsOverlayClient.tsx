@@ -2493,11 +2493,11 @@ export function ObsOverlayClient({ apiKey }: Readonly<{ apiKey: string }>) {
     ): Promise<boolean> => {
       const displayValue = paramPhase.targetDisplay;
       clearMirror();
+      await drawSingle(context.loader, paramPhase.after);
+      if (generationIdRef.current !== context.token) return false;
       setParamRows((prev) =>
         revealParamRow(prev, definition.id, displayValue, paramPhase.targetRaw),
       );
-      await drawSingle(context.loader, paramPhase.after);
-      if (generationIdRef.current !== context.token) return false;
       setRollerLabel(null);
       setRollerActiveValue(displayValue);
       await settleRoller(context.token, {
@@ -2643,6 +2643,8 @@ export function ObsOverlayClient({ apiKey }: Readonly<{ apiKey: string }>) {
         if (generationIdRef.current !== token) return false;
       }
 
+      // The first roll uses this spin's starting pose, even after a mirrored cat.
+      syncDrawnPose(plan.initial);
       // Count reveal done — resize layer rows from max-prefill to actual slot counts
       const { accessorySlots, scarSlots, tortieSlots } = plan.slots;
       resetLayerRows(accessorySlots, scarSlots, tortieSlots, {
@@ -2664,7 +2666,7 @@ export function ObsOverlayClient({ apiKey }: Readonly<{ apiKey: string }>) {
       }
       return true;
     },
-    [resetLayerRows, revealLayerCounts, revealParam],
+    [resetLayerRows, revealLayerCounts, revealParam, syncDrawnPose],
   );
 
   /** Mapper persistence failed: fall back to a share or legacy view URL. */
