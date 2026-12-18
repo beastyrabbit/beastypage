@@ -33,12 +33,16 @@ echo "==> Setting up worktree at $WT (root: $ROOT)"
 # Replace the directory entry, even when it links to the main checkout's file.
 write_env() (
   local source="$1" target="$2" tmp
+  if [ -d "$target" ]; then
+    echo "Expected a file at $target, found a directory." >&2
+    exit 1
+  fi
   tmp="$(mktemp "$target.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
   if [ -f "$source" ]; then
     awk '!/^[[:space:]]*(export[[:space:]]+)?DATABASE(_MIGRATION)?_URL[[:space:]]*=/' "$source" >"$tmp"
   fi
-  if [ -n "${3:-}" ]; then printf 'DATABASE_URL=%s\n' "$3" >>"$tmp"; fi
+  if [ -n "${3:-}" ]; then printf 'DATABASE_URL=%s # t3-worktree\n' "$3" >>"$tmp"; fi
   mv -f "$tmp" "$target"
 )
 

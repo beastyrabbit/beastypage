@@ -10,6 +10,7 @@ wt="$tmp/feature"
 app="$wt/frontend"
 mkdir -p "$tmp/main/frontend" "$app/scripts/db"
 cp "$repo"/frontend/scripts/db/{local,env}.ts "$app/scripts/db/"
+cp "$repo/frontend/scripts/dev.sh" "$app/scripts/"
 cd "$tmp/main"
 printf 'KEEP=value\nDATABASE_URL=main\nexport DATABASE_MIGRATION_URL=main\n' > original
 for file in .env.local frontend/.env.local; do
@@ -55,7 +56,27 @@ for file in .env.local frontend/.env.local; do
 done
 url='postgresql://beastypage:fixture%40localhost%2Fother@127.0.0.1:54888/beastypage'
 printf '%s\n' "$url" "$url" | cmp - "$app/migrated"
-grep -Fxq "DATABASE_URL=$url" "$app/.env.local"
+grep -Fxq "DATABASE_URL=$url # t3-worktree" "$app/.env.local"
+
+# Exercise the frontend dev command with the actual Next.js loader in place of the server.
+cat > "$tmp/portless" <<'PORTLESS'
+#!/bin/sh
+node -e '
+const { loadEnvConfig } = require(require.resolve("@next/env", { paths: [require.resolve("next")] }));
+const { combinedEnv } = loadEnvConfig(process.cwd(), true);
+if (combinedEnv.DATABASE_URL !== process.env.EXPECTED_URL) process.exit(1);
+'
+PORTLESS
+chmod +x "$tmp/portless"
+dev="$(cd "$repo/frontend" && node -p "require('./package.json').scripts.dev")"
+check_frontend() (
+  cd "$app"
+  env -i HOME="$tmp" PATH="$tmp:$node_dir:$PATH" NODE_PATH="$repo/frontend/node_modules" \
+    DATABASE_URL=inherited EXPECTED_URL="$1" sh -c "$dev"
+)
+check_frontend "$url"
+printf 'DATABASE_URL=manual\n' > "$app/.env.local"
+check_frontend inherited
 
 rm "$app/migrated"
 if setup running 54999 "$wt"; then exit 1; fi
@@ -73,4 +94,10 @@ ln -s "$PWD/settings" "$app/.env.database.local"
 if setup running 54888 "$wt"; then exit 1; fi
 grep -q 'linked .env.database.local' "$tmp/log"
 test ! -e "$app/migrated"
+
+mkdir "$tmp/directory"
+ln -sfn "$tmp/directory" "$wt/.env.local"
+if setup running 54888 "$wt"; then exit 1; fi
+grep -q 'found a directory' "$tmp/log"
+test -z "$(ls -A "$tmp/directory")"
 echo "Worktree setup checks passed."

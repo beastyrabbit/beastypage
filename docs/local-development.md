@@ -23,6 +23,9 @@ The script copies both `.env.local` files without `DATABASE_URL` or
 copies. It then installs dependencies, starts the worktree's PostgreSQL
 container and checks its loopback port. The migration and `frontend/.env.local`
 use the same verified connection, even if saved URLs point elsewhere.
+The frontend dev command uses the line marked `# t3-worktree` in
+`frontend/.env.local` even when your shell exports a different `DATABASE_URL`.
+Remove the marker to restore Next.js's usual precedence for manual settings.
 
 If Docker is unavailable, start it and rerun setup. If setup reports a port
 mismatch, compare `DATABASE_LOCAL_PORT` in `frontend/.env.database.local` with

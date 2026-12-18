@@ -5,7 +5,7 @@
   "portless": "beastypage",
   "scripts": {
     "test:telemetry": "node scripts/test-telemetry.mjs",
-    "dev": "PORTLESS_PORT=1355 PORTLESS_HTTPS=0 portless run next dev",
+    "dev": "sh scripts/dev.sh",
     "test": "vitest",
     "prebuild": "sh scripts/write-version.sh && tsx scripts/generate-registry.ts && tsx scripts/generate-cat-system.ts --frontend-only --check",
     "build": "next build",
