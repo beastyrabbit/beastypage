@@ -14,6 +14,7 @@ import {
 import { OVERLAY_THEMES } from "@/components/stream-control/obs/themes/registry";
 import type { SpinSceneProps } from "@/components/stream-control/obs/themes/SpinSceneProps";
 import { BOARD_SLOTS } from "@/components/stream-control/obs/themes/sceneShared";
+import { drawSamplerCat } from "@/components/stream-control/obs/themes/scenes/samplerStitches";
 import {
   isOverlayThemeId,
   OVERLAY_THEME_IDS,
@@ -91,11 +92,16 @@ function slotStatus(
   return "pending";
 }
 
-function buildParamRows(state: PreviewState, step = 0): ParamRow[] {
+function buildParamRows(
+  state: PreviewState,
+  step: number,
+  holding: boolean,
+): ParamRow[] {
   return PARAM_SEQUENCE.map((def) => {
     const demo = DEMO_VALUES[def.id] ?? { value: "???", raw: null };
     const boardIndex = BOARD_SLOTS.findIndex((s) => s.id === def.id);
-    const status = slotStatus(state, step, boardIndex);
+    const phase = slotStatus(state, step, boardIndex);
+    const status = holding && phase === "active" ? "revealed" : phase;
     return {
       id: def.id,
       label: def.label,
@@ -132,9 +138,11 @@ const DEMO_PRIZE = {
 function useDemoCat(
   canvasRef: React.RefObject<HTMLCanvasElement | null>,
   poseName: string,
+  reverse: boolean,
   theme: string,
   state: PreviewState,
 ) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: theme/state remount the scene canvas, so they are redraw triggers.
   useEffect(() => {
     let cancelled = false;
     const load = (src: string) =>
@@ -161,6 +169,10 @@ function useDemoCat(
       cell.width = 50;
       cell.height = 50;
       const cctx = cell.getContext("2d");
+      if (cctx && reverse) {
+        cctx.translate(cell.width, 0);
+        cctx.scale(-1, 1);
+      }
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
       if (!cctx || !canvas || !ctx) return;
@@ -182,13 +194,13 @@ function useDemoCat(
       draw(lineart, 0, 0);
       ctx.clearRect(0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(cell, 0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
+      if (theme === "sampler") drawSamplerCat(ctx, cell);
+      else ctx.drawImage(cell, 0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
     })().catch((err) => console.error("[theme-preview] cat draw failed", err));
     return () => {
       cancelled = true;
     };
-    // biome-ignore lint/correctness/useExhaustiveDependencies: theme/state remount the scene canvas, so they are redraw triggers.
-  }, [canvasRef, poseName, theme, state]);
+  }, [canvasRef, poseName, reverse, theme, state]);
 }
 
 type OverlayThemeId = SpinSceneProps["theme"];
@@ -346,8 +358,9 @@ function previewHref(
   poseName: string,
   wheel: boolean,
   scale: number,
+  reverse: boolean,
 ): string {
-  return `?theme=${theme}&state=${state}&pose=${poseName}${wheel ? "&wheel=1" : ""}&scale=${scale}`;
+  return `?theme=${theme}&state=${state}&pose=${encodeURIComponent(poseName)}${reverse ? "&reverse=1" : ""}${wheel ? "&wheel=1" : ""}&scale=${scale}`;
 }
 
 export function ThemePreviewClient() {
@@ -365,22 +378,35 @@ export function ThemePreviewClient() {
     return () => clearTimeout(id);
   }, [runIndex]);
   const [startedAt] = useState(() => performance.now() - 2000);
-  // Play mode: advance one slot per tick until done.
+  // Mirror the engine: hold the revealed value with the same active id
+  // before moving to the next slot, so the preview shows the landing too.
+  const [holding, setHolding] = useState(false);
   const [step, setStep] = useState(0);
   const [stepStartedAt, setStepStartedAt] = useState(() => performance.now());
   useEffect(() => {
     if (state !== "play") return;
     setStep(0);
-    const id = setInterval(() => {
-      setStep(nextPlayStep);
-      setStepStartedAt(performance.now());
-    }, PLAY_STEP_MS);
-    return () => clearInterval(id);
+    setHolding(false);
+    setStepStartedAt(performance.now());
   }, [state]);
+  useEffect(() => {
+    if (state !== "play" || step >= 12) return;
+    const id = setTimeout(() => {
+      if (holding) {
+        setStep(nextPlayStep);
+        setStepStartedAt(performance.now());
+      }
+      setHolding(!holding);
+    }, PLAY_STEP_MS / 2);
+    return () => clearTimeout(id);
+  }, [state, step, holding]);
   const anchors = useSpriteAnchors(poseName, reverse);
-  useDemoCat(canvasRef, poseName, theme, state);
+  useDemoCat(canvasRef, poseName, reverse, theme, state);
 
-  const paramRows = useMemo(() => buildParamRows(state, step), [state, step]);
+  const paramRows = useMemo(
+    () => buildParamRows(state, step, state === "play" && holding),
+    [state, step, holding],
+  );
   const layerRows = useMemo(() => buildLayerRows(state, step), [state, step]);
 
   const sceneProps = buildSceneProps({
@@ -402,7 +428,7 @@ export function ThemePreviewClient() {
         {OVERLAY_THEME_IDS.map((id) => (
           <a
             key={id}
-            href={previewHref(id, state, poseName, wheel, scale)}
+            href={previewHref(id, state, poseName, wheel, scale, reverse)}
             className={id === theme ? "underline" : "opacity-60"}
           >
             {id}
@@ -412,14 +438,14 @@ export function ThemePreviewClient() {
         {(["idle", "rolling", "done", "play"] as const).map((s) => (
           <a
             key={s}
-            href={previewHref(theme, s, poseName, wheel, scale)}
+            href={previewHref(theme, s, poseName, wheel, scale, reverse)}
             className={s === state ? "underline" : "opacity-60"}
           >
             {s}
           </a>
         ))}
         <a
-          href={previewHref(theme, state, poseName, !wheel, scale)}
+          href={previewHref(theme, state, poseName, !wheel, scale, reverse)}
           className="ml-4 opacity-60"
         >
           wheel: {wheel ? "on" : "off"}

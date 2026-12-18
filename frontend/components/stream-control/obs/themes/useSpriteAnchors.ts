@@ -18,6 +18,7 @@ import {
 
 const LINEART_SHEET = "/sprites/lineart.png";
 const EYES_SHEET = "/sprites/eyes.png";
+const SECONDARY_EYE_SHEET = "/sprites/heterochromiamask.png";
 const POSE_DATA = "/sprite-data/poseData.json";
 
 interface PoseData {
@@ -89,10 +90,11 @@ export function loadSpriteAnchors(
   let cached = anchorCache.get(key);
   if (!cached) {
     cached = (async () => {
-      const [poseData, lineart, eyes] = await Promise.all([
+      const [poseData, lineart, eyes, secondaryEye] = await Promise.all([
         loadPoseData(),
         loadSheet(LINEART_SHEET),
         loadSheet(EYES_SHEET),
+        loadSheet(SECONDARY_EYE_SHEET).catch(() => null),
       ]);
       const offset = poseData.poseNameToOffset[poseName];
       if (!offset) return null;
@@ -103,6 +105,8 @@ export function loadSpriteAnchors(
       return computeAnchorsFromMasks(fillOutline(outline), eyeMask, {
         pose: poseName,
         reverse,
+        secondaryEyeMask:
+          secondaryEye && cellMask(secondaryEye, offset.x, offset.y),
       });
     })().catch(() => {
       anchorCache.delete(key);

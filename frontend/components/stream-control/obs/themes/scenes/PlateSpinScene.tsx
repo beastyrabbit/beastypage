@@ -72,7 +72,7 @@ const LAYER_LABEL: Record<string, string> = {
 
 /** Final plate: the traits a viewer cares about most get the captions. */
 const DONE_PRIORITY = [
-  "coat",
+  "colour",
   "eyeColour",
   "whitePatches",
   "accessory",
@@ -118,7 +118,6 @@ type ScaledPoints = Record<AnchorId, SpritePoint>;
 /** What the caption builder needs to know about the current spin. */
 interface CaptionContext {
   points: ScaledPoints | null;
-  activeParamId: SpinSceneProps["activeParamId"];
   activeLayer: LayerSummaryGroup | null;
   activeSlot: BoardSlot | null;
   spinDone: boolean;
@@ -175,7 +174,7 @@ function coatCaption(
 ): Caption | null {
   if (!colour.row || !pelt.row) return null;
   return {
-    id: "coat",
+    id: "colour",
     target: captionTarget(points, "colour"),
     feature: captionFeature("colour"),
     label: "",
@@ -188,7 +187,7 @@ function coatCaption(
 
 function slotCaption(slot: BoardSlot, ctx: CaptionContext): Caption | null {
   const id = slot.def.id;
-  const rolling = slot.status === "active" || id === ctx.activeParamId;
+  const rolling = slot.status === "active";
   if (!rolling && (slot.status !== "revealed" || slot.isNone)) return null;
   return {
     id,
@@ -306,11 +305,17 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
     anchors,
   } = props;
 
-  const slots = useBoardRows(paramRows);
+  const slots = useBoardRows(paramRows, activeParamId);
   const layers = useLayerSummary(layerRows);
   const revealed = revealedCount(slots);
 
-  const activeSlot = slots.find((s) => s.def.id === activeParamId) ?? null;
+  const activeSlot = slots.find((s) => s.status === "active") ?? null;
+  const landed = slots.find((s) => s.landing);
+  // Pelt joins Colour on the same leader once both values are known.
+  const landedCaption =
+    landed?.def.id === "pelt" && shownTrait(coatSlots(slots).colour)
+      ? "colour"
+      : landed?.def.id;
   const activeLayerKey = activeParamId
     ? (LAYER_DEF_BY_ID.get(activeParamId)?.layerKey ?? null)
     : null;
@@ -319,11 +324,13 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
     layers.find((g) => g.active) ??
     null;
 
-  const rollingLabel = rollingLabelFor(activeSlot, activeLayer, rollerLabel);
+  const rollingLabel = landed
+    ? null
+    : rollingLabelFor(activeSlot, activeLayer, rollerLabel);
 
   // Leader lines only when the anchors match the pose on the canvas and the
   // pose isn't flipping (sprite step) — otherwise they'd point at nothing.
-  const spriteRolling = activeParamId === "sprite";
+  const spriteRolling = activeSlot?.def.id === "sprite";
   const anchorsFresh = freshAnchors(anchors, poseName, reverse);
   const linesVisible = !spriteRolling && anchorsFresh !== null;
   const points = useMemo(
@@ -341,12 +348,11 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
     () =>
       buildCaptions(slots, layers, {
         points,
-        activeParamId,
         activeLayer,
         activeSlot,
         spinDone,
       }),
-    [slots, layers, points, activeParamId, activeLayer, activeSlot, spinDone],
+    [slots, layers, points, activeLayer, activeSlot, spinDone],
   );
 
   // Skip caption slots the drawn sprite reaches into (raised tails, lying
@@ -386,7 +392,9 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
   }, [assignment]);
 
   const header = plateHeader(slots, spinSeq);
-  const status = plateStatus(spinDone, rollingLabel, revealed);
+  const status = landed
+    ? `Recorded · ${sentenceCase(landed.def.label)}`
+    : plateStatus(spinDone, rollingLabel, revealed);
 
   const mono: CSSProperties = {
     fontFamily: "var(--obs-font-mono)",
@@ -394,16 +402,18 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
   };
 
   return (
-    <SceneFade spinVisible={spinVisible}>
+    <SceneFade spinVisible={spinVisible} theme="plate">
       <style>{`
         @keyframes obs-plate-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-        @keyframes obs-plate-dot { 0% { opacity: 0; r: 0; } 60% { opacity: 1; r: 8; } 100% { opacity: 1; r: 5; } }
+        @keyframes obs-plate-focus { from { transform: scale(0.82); opacity: 0.9; } to { transform: scale(1.38); opacity: 0.35; } }
+        @keyframes obs-plate-lock { 0% { transform: scale(1.5); } 62% { transform: scale(0.42); opacity: 1; } 100% { transform: scale(0.8); opacity: 0; } }
+        @keyframes obs-plate-dot { 0%, 100% { r: 5; } 40% { r: 9; } }
+        .obs-plate-reticle { transform-box: fill-box; transform-origin: center; stroke: var(--obs-accent); stroke-width: 2.5; fill: none; }
+        .obs-plate-focus { animation: obs-plate-focus 720ms ease-in-out 220ms infinite alternate; }
+        .obs-plate-lock { animation: obs-plate-lock 400ms ease-out both; }
         @keyframes obs-plate-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
         @keyframes obs-plate-blink { 50% { opacity: 0; } }
-        @keyframes obs-plate-fill { from { background: rgba(var(--obs-accent-rgb), 0.22); } to { background: transparent; } }
-        @media (prefers-reduced-motion: reduce) {
-          [data-obs-plate] * { animation: none !important; }
-        }
+        @keyframes obs-plate-fill { from { background: rgba(var(--obs-accent-rgb), 0.46); } to { background: transparent; } }
       `}</style>
       <div
         data-obs-plate
@@ -486,8 +496,9 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
               if (si === undefined || !c.target) return null;
               const from = PLATE_CAPTION_SLOTS[si].attach;
               const color = c.rolling ? "var(--obs-accent)" : LINE_INK;
+              const landing = c.id === landedCaption;
               return (
-                <g key={`${c.id}-${si}-${poseKey}-${c.rolling}`}>
+                <g key={`${c.id}-${si}-${poseKey}`}>
                   <line
                     x1={from.x}
                     y1={from.y}
@@ -495,17 +506,32 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
                     y2={c.target.y}
                     pathLength={1}
                     stroke={color}
-                    strokeWidth={1.6}
+                    strokeWidth={c.rolling ? 3 : 1.6}
                     strokeDasharray="1"
-                    style={{ animation: "obs-plate-draw 650ms ease-out both" }}
+                    style={{
+                      animation: "obs-plate-draw 320ms ease-out both",
+                      transition: "stroke 280ms, stroke-width 280ms",
+                    }}
                   />
+                  {(c.rolling || landing) && (
+                    <circle
+                      data-obs-effect=""
+                      className={`obs-plate-reticle ${landing ? "obs-plate-lock" : "obs-plate-focus"}`}
+                      cx={c.target.x}
+                      cy={c.target.y}
+                      r={18}
+                    />
+                  )}
                   <circle
                     cx={c.target.x}
                     cy={c.target.y}
                     r={5}
                     fill={c.rolling ? "var(--obs-accent)" : "#e9e4d8"}
                     style={{
-                      animation: "obs-plate-dot 420ms ease-out 560ms both",
+                      animation: landing
+                        ? "obs-plate-dot 280ms ease-out"
+                        : undefined,
+                      transition: "fill 280ms",
                     }}
                   />
                 </g>
@@ -562,9 +588,7 @@ export function PlateSpinScene(props: Readonly<SpinSceneProps>) {
               key={slot.def.id}
               index={i}
               slot={slot}
-              rolling={
-                slot.status === "active" || slot.def.id === activeParamId
-              }
+              rolling={slot.status === "active"}
             />
           ))}
         </div>
@@ -748,7 +772,6 @@ function LegendRow({
         {sentenceCase(slot.def.label)}
       </span>
       <b
-        key={`${slot.status}-${rolling}`}
         style={{
           fontWeight: slot.isNone || pending ? 400 : 600,
           color:
@@ -756,10 +779,9 @@ function LegendRow({
           opacity: pending ? 0.5 : 1,
           whiteSpace: "nowrap",
           padding: "0 2px",
-          animation:
-            slot.status === "revealed"
-              ? "obs-plate-in 320ms ease-out both, obs-plate-fill 900ms ease-out both"
-              : undefined,
+          animation: slot.landing
+            ? "obs-plate-in 240ms ease-out both, obs-plate-fill 480ms ease-out both"
+            : undefined,
         }}
       >
         {value}

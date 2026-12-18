@@ -75,6 +75,7 @@ export type SegmentState = "served" | "live" | "next";
 
 export interface TransitSegment {
   key: string;
+  slotId?: string;
   d: string;
   state: SegmentState;
   color: string;
@@ -87,6 +88,7 @@ export type LabelTone = "ink" | "dim" | "live" | TransitFamily;
 
 export interface TransitLabel {
   key: string;
+  slotId?: string;
   text: string;
   /** Untruncated text, for a <title> when it differs. */
   full: string;
@@ -103,7 +105,7 @@ export interface TransitStation {
   y: number;
   r: number;
   kind: StationKind;
-  /** Slot id when this is a trunk stop (for flash matching). */
+  /** Slot id when this is a trunk stop (for arrival cues). */
   slotId?: string;
 }
 
@@ -316,6 +318,7 @@ function trunkValueLabel(
   const liveNudge = kind === "live" ? 10 : 0;
   return {
     key: `value-${slot.id}`,
+    slotId: slot.id,
     text,
     full,
     x: onBottom ? at.x : at.x + NAME_GAP + liveNudge,
@@ -455,6 +458,7 @@ export function computeTransitLayout(
     const start = index === 0 ? lineStart : points[index - 1];
     segments.push({
       key: `seg-${slot.id}`,
+      slotId: slot.id,
       d: trunkPath(start, at, index === G.verticalCount, bendY),
       state,
       color:

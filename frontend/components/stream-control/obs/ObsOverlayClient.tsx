@@ -166,6 +166,7 @@ import {
 } from "./spinSupport";
 import { resolveBatchTheme } from "./themes/batchThemeMeta";
 import { OVERLAY_THEMES } from "./themes/registry";
+import { drawSamplerCat } from "./themes/scenes/samplerStitches";
 import {
   OVERLAY_THEME_META,
   resolveOverlaySpread,
@@ -1272,6 +1273,12 @@ export function ObsOverlayClient({ apiKey }: Readonly<{ apiKey: string }>) {
         const fCtx = fallback.getContext("2d");
         if (fCtx) fCtx.drawImage(source as HTMLCanvasElement, 0, 0);
         src = fallback;
+      }
+
+      // Look up the mounted scene: an in-flight spin can change themes.
+      if (target.closest('[data-obs-scene="sampler"]')) {
+        drawSamplerCat(ctx, src);
+        return;
       }
 
       // White sticker outline — draw source offset in 8 directions, tinted white

@@ -46,6 +46,8 @@ export interface SpriteAnchors {
   pose: string;
   reverse: boolean;
   points: Record<AnchorId, SpritePoint>;
+  /** Separate stitch locations where the pose has two visible irises. */
+  irises?: { eyeColour: SpritePoint; eyeColour2: SpritePoint };
   /** Bounding box of the silhouette in sprite units (inclusive pixel indices). */
   bounds?: SpriteBounds;
 }
@@ -238,7 +240,11 @@ function mirrorAnchors(
 export function computeAnchorsFromMasks(
   silhouette: SpriteMask,
   eyes: SpriteMask | null,
-  opts: { pose: string; reverse: boolean },
+  opts: {
+    pose: string;
+    reverse: boolean;
+    secondaryEyeMask?: SpriteMask | null;
+  },
   width = SPRITE_SIZE,
   height = SPRITE_SIZE,
 ): SpriteAnchors | null {
@@ -277,7 +283,32 @@ export function computeAnchorsFromMasks(
     paw,
   };
   if (opts.reverse) mirrorAnchors(points, bounds, width);
-  return { pose: opts.pose, reverse: opts.reverse, points, bounds };
+  const anchors: SpriteAnchors = {
+    pose: opts.pose,
+    reverse: opts.reverse,
+    points,
+    bounds,
+  };
+
+  // Match the renderer's heterochromia mask even on tilted heads where a
+  // simple left/right split would cut through an eye.
+  const secondary = opts.secondaryEyeMask;
+  if (eyes && secondary) {
+    const primaryEye = centroid(
+      eyes.map((pixel, i) => (pixel && !secondary[i] ? 1 : 0)),
+      width,
+      height,
+    );
+    const secondEye = centroid(secondary, width, height);
+    if (primaryEye && secondEye) {
+      if (opts.reverse) {
+        primaryEye.x = width - 1 - primaryEye.x;
+        secondEye.x = width - 1 - secondEye.x;
+      }
+      anchors.irises = { eyeColour: primaryEye, eyeColour2: secondEye };
+    }
+  }
+  return anchors;
 }
 
 const ORIGIN: Readonly<SpritePoint> = Object.freeze({ x: 0, y: 0 });

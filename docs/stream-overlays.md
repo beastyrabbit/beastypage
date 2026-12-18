@@ -8,6 +8,23 @@ BeastyPage has separate registries for the three OBS show families:
 
 The control page generates and stores cat parameters. The OBS page receives params and saved slugs, then renders sprites locally. Do not put rendered image data in `cat_stream_sessions.currentCommand`; the session document has a 1 MiB limit. A patch such as `attachViewSlug` may update the command without incrementing `seq`; the overlay dispatch guard intentionally ignores those patches as a new show.
 
+## Preview a single-cat spin
+
+Open `/dev/obs-theme-preview?theme=sampler&state=play` on the local frontend.
+The demo steps through the trait list with a fixed cat. Each row rolls for
+900 ms and holds its result for another 900 ms. Choose `done` to check the
+finished board without replaying the individual reveals.
+
+In Sampler, a stitch marks the selected feature and a flower appears along
+the rim. A `None` result leaves a gap. Add `&reverse=1` to check the needle
+against the mirrored eyes. The stitch texture affects the overlay only.
+
+When adding a spin effect, use `useBoardRows` and check `slot.landing`.
+The engine keeps the trait selected during the result hold, so the active
+ID alone cannot distinguish a roll from a reveal. Mark temporary elements
+with `data-obs-effect` so reduced motion hides them. Keep the final value
+visible with CSS animations disabled.
+
 ## Shared timing contract
 
 Batch and evolution playback are clocked schedules rather than independent animation chains. The preview harness and the OBS source evaluate the same elapsed-time functions, so a reload or a second viewer can recover the same beat.
