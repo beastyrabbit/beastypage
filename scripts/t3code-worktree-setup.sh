@@ -26,21 +26,32 @@ else
   exit 1
 fi
 
+ROOT="$(cd "$ROOT" && pwd -P)"
+WT="$(cd "$WT" && pwd -P)"
 echo "==> Setting up worktree at $WT (root: $ROOT)"
 
-# Print an env file without its DATABASE_URL lines.
-without_database_url() {
-  grep -Ev '^[[:space:]]*(export[[:space:]]+)?DATABASE_URL[[:space:]]*=' "$1" || true
-}
+# Replace the directory entry, even when it links to the main checkout's file.
+write_env() (
+  local source="$1" target="$2" tmp
+  if [ -d "$target" ]; then
+    echo "Expected a file at $target, found a directory." >&2
+    exit 1
+  fi
+  tmp="$(mktemp "$target.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  if [ -f "$source" ]; then
+    awk '!/^[[:space:]]*(export[[:space:]]+)?DATABASE(_MIGRATION)?_URL[[:space:]]*=/' "$source" >"$tmp"
+  fi
+  if [ -n "${3:-}" ]; then printf 'DATABASE_URL=%s # t3-worktree\n' "$3" >>"$tmp"; fi
+  mv -f "$tmp" "$target"
+)
 
-# Copy env files from the main checkout, except DATABASE_URL: each worktree
-# gets its own database below instead of sharing the main checkout's.
-if [ "$(cd "$ROOT" && pwd -P)" != "$(cd "$WT" && pwd -P)" ]; then
+if [ "$ROOT" != "$WT" ]; then
   for envfile in .env.local frontend/.env.local; do
     if [ -f "$ROOT/$envfile" ]; then
       mkdir -p "$WT/$(dirname "$envfile")"
-      (umask 077 && without_database_url "$ROOT/$envfile" >"$WT/$envfile")
-      echo "    Copied $envfile (without DATABASE_URL)"
+      write_env "$ROOT/$envfile" "$WT/$envfile"
+      echo "    Copied $envfile without database URLs"
     fi
   done
 fi
@@ -80,16 +91,20 @@ fi
 # helper's frontend/.env.database.local.
 echo "==> Starting this worktree's PostgreSQL"
 cd "$WT/frontend"
+if [ -L .env.database.local ]; then
+  echo "Refusing to use a linked .env.database.local for this worktree." >&2
+  exit 1
+fi
 if pnpm run db:local up; then
-  # Migrate only this worktree's database, never one named by the environment.
-  env -u DATABASE_URL -u DATABASE_MIGRATION_URL pnpm run db:migrate
+  # Pin both roles so the migration runner cannot reload a stale URL.
+  database_url="$(pnpm --silent run db:local url --verify)"
+  if [ -z "$database_url" ]; then
+    echo "Missing verified worktree database URL." >&2
+    exit 1
+  fi
+  DATABASE_URL="$database_url" DATABASE_MIGRATION_URL="$database_url" pnpm run db:migrate
   env_file="$WT/frontend/.env.local"
-  tmp="$(mktemp "$env_file.XXXXXX")"
-  {
-    if [ -f "$env_file" ]; then without_database_url "$env_file"; fi
-    grep '^DATABASE_URL=' "$WT/frontend/.env.database.local"
-  } >"$tmp"
-  mv "$tmp" "$env_file"
+  write_env "$env_file" "$env_file" "$database_url"
   echo "    Wrote this worktree's DATABASE_URL to frontend/.env.local"
 else
   echo "warning: could not start this worktree's database." >&2

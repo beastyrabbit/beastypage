@@ -25,10 +25,14 @@ const worktreeId = createHash("sha256")
 const container = `beastypage-pg-${worktreeId}`;
 const volume = `beastypage-pg-${worktreeId}`;
 
-function docker(args: string[], options: { quiet?: boolean } = {}): string {
+function docker(
+  args: string[],
+  options: { quiet?: boolean; env?: NodeJS.ProcessEnv } = {},
+): string {
   try {
     return execFileSync("docker", args, {
       encoding: "utf8",
+      env: options.env,
       stdio: options.quiet
         ? ["ignore", "pipe", "ignore"]
         : ["ignore", "pipe", "inherit"],
@@ -76,7 +80,7 @@ async function choosePort(): Promise<number> {
 }
 
 function url(settings: { port: number; password: string }): string {
-  return `postgresql://${USER}:${settings.password}@127.0.0.1:${settings.port}/${DATABASE}`;
+  return `postgresql://${USER}:${encodeURIComponent(settings.password)}@127.0.0.1:${settings.port}/${DATABASE}`;
 }
 
 function writeSettings(settings: { port: number; password: string }): void {
@@ -147,26 +151,29 @@ async function up(): Promise<void> {
       port: await choosePort(),
       password: randomBytes(18).toString("base64url"),
     };
-    docker([
-      "run",
-      "-d",
-      "--name",
-      container,
-      "--label",
-      `beastypage.worktree=${repoRoot}`,
-      ...worktreeLabels(),
-      "-e",
-      `POSTGRES_DB=${DATABASE}`,
-      "-e",
-      `POSTGRES_USER=${USER}`,
-      "-e",
-      `POSTGRES_PASSWORD=${settings.password}`,
-      "-p",
-      `127.0.0.1:${settings.port}:5432`,
-      "-v",
-      `${volume}:/var/lib/postgresql`,
-      IMAGE,
-    ]);
+    docker(
+      [
+        "run",
+        "-d",
+        "--name",
+        container,
+        "--label",
+        `beastypage.worktree=${repoRoot}`,
+        ...worktreeLabels(),
+        "-e",
+        `POSTGRES_DB=${DATABASE}`,
+        "-e",
+        `POSTGRES_USER=${USER}`,
+        "-e",
+        "POSTGRES_PASSWORD",
+        "-p",
+        `127.0.0.1:${settings.port}:5432`,
+        "-v",
+        `${volume}:/var/lib/postgresql`,
+        IMAGE,
+      ],
+      { env: { ...process.env, POSTGRES_PASSWORD: settings.password } },
+    );
     writeSettings(settings);
   } else if (state === "stopped") {
     docker(["start", container]);
@@ -203,6 +210,14 @@ async function main(): Promise<void> {
       const settings = readSettings();
       if (!settings)
         throw new Error("No local database yet; run `db:local up`.");
+      if (
+        rest.includes("--verify") &&
+        docker(["port", container, "5432/tcp"]) !== `127.0.0.1:${settings.port}`
+      ) {
+        throw new Error(
+          `The port in ${LOCAL_ENV_FILE} does not match ${container}.`,
+        );
+      }
       console.log(url(settings));
       return;
     }
